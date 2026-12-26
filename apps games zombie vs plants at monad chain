@@ -1,0 +1,146 @@
+
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
+import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+contract ZombieVsPlants is ERC721, Ownable, ReentrancyGuard {
+
+    uint256 public nextId;
+    uint256 public battleReward = 0.01 ether;
+
+    enum CharacterType {
+        Plant,
+        Zombie
+    }
+
+    struct Character {
+        CharacterType characterType;
+        uint256 attack;
+        uint256 defense;
+        uint256 level;
+        uint256 wins;
+    }
+
+    mapping(uint256 => Character) public characters;
+
+    event CharacterCreated(
+        address indexed player,
+        uint256 tokenId,
+        CharacterType characterType
+    );
+
+    event BattleResult(
+        address indexed winner,
+        uint256 winnerId,
+        uint256 loserId
+    );
+
+    constructor()
+        ERC721("ZombieVsPlants", "ZVP")
+        Ownable(msg.sender)
+    {}
+
+    // Create Plant or Zombie NFT
+    function createCharacter(
+        CharacterType _type
+    ) external {
+        uint256 id = nextId++;
+
+        uint256 attack = _type == CharacterType.Plant ? 30 : 40;
+        uint256 defense = _type == CharacterType.Plant ? 50 : 35;
+
+        characters[id] = Character({
+            characterType: _type,
+            attack: attack,
+            defense: defense,
+            level: 1,
+            wins: 0
+        });
+
+        _safeMint(msg.sender, id);
+
+        emit CharacterCreated(msg.sender, id, _type);
+    }
+
+    // Battle system
+    function battle(
+        uint256 plantId,
+        uint256 zombieId
+    ) external nonReentrant {
+
+        require(ownerOf(plantId) == msg.sender, "Not your plant");
+        require(
+            characters[plantId].characterType == CharacterType.Plant,
+            "Not a plant"
+        );
+
+        require(
+            characters[zombieId].characterType == CharacterType.Zombie,
+            "Not a zombie"
+        );
+
+        Character storage plant = characters[plantId];
+        Character storage zombie = characters[zombieId];
+
+        uint256 plantPower = plant.attack + plant.defense;
+        uint256 zombiePower = zombie.attack + zombie.defense;
+
+        bool plantWins = plantPower >= zombiePower;
+
+        if (plantWins) {
+            plant.wins++;
+            plant.level++;
+        } else {
+            zombie.wins++;
+            zombie.level++;
+        }
+
+        emit BattleResult(
+            plantWins ? ownerOf(plantId) : ownerOf(zombieId),
+            plantWins ? plantId : zombieId,
+            plantWins ? zombieId : plantId
+        );
+    }
+
+    // Upgrade NFT
+    function upgradeCharacter(
+        uint256 tokenId
+    ) external {
+        require(ownerOf(tokenId) == msg.sender, "Not owner");
+
+        characters[tokenId].attack += 5;
+        characters[tokenId].defense += 5;
+        characters[tokenId].level++;
+    }
+
+    // Fund battle reward pool
+    function depositRewards() external payable {}
+
+    // Claim reward for winning NFT
+    function claimReward(
+        uint256 tokenId
+    ) external nonReentrant {
+        require(ownerOf(tokenId) == msg.sender, "Not owner");
+
+        require(
+            characters[tokenId].wins > 0,
+            "No battle wins"
+        );
+
+        require(
+            address(this).balance >= battleReward,
+            "Insufficient reward pool"
+        );
+
+        characters[tokenId].wins--;
+
+        (bool success, ) = payable(msg.sender).call{
+            value: battleReward
+        }("");
+
+        require(success, "Transfer failed");
+    }
+}
